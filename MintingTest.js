@@ -689,5 +689,3 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
     });
 }
 
-
-Wil je na het pushen van deze versie ook meteen de bijbehorende CDN-bladwijzer voor de nieuwe commit-hash hebben?
