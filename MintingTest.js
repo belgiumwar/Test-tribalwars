@@ -131,7 +131,12 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
 
     class Resource {
         constructor(wood, stone, iron) {
-            return { 'wood': wood, 'stone': stone, 'iron': iron, 'total': wood + stone + iron };
+            return {
+                'wood': wood,
+                'stone': stone,
+                'iron': iron,
+                'total': wood + stone + iron
+            };
         }
     }
 
@@ -139,7 +144,11 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         constructor(row) {
             this.coordinates = $(row).find('td:eq(4) a').text().toCoord(true);
             this.id = Number($(row).find('td:eq(4) a').attr('href').match(/id=(\d+)/).pop());
-            this.resources = new Resource(this.getResource(row, '.wood'), this.getResource(row, '.stone'), this.getResource(row, '.iron'));
+            this.resources = new Resource(
+                this.getResource(row, '.wood'),
+                this.getResource(row, '.stone'),
+                this.getResource(row, '.iron')
+            );
         }
 
         getResource(row, clazz) {
@@ -153,6 +162,8 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         resourcesToSend = new Resource(0, 0, 0);
         resourcesIncoming = new Resource(0, 0, 0);
         averageResourcesNextGroup = new Resource(0, 0, 0);
+        distanceToMint = 0;
+        distanceGroupIndex = 0;
 
         constructor(row) {
             const coord = $(row).find('td:eq(1)').text().toCoord(true);
@@ -165,12 +176,20 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
             this.tradingCapacity = Number(availableMerchants) * 1000 || 0;
             this.merchants = Number(totalMerchants) || 0;
             this.maxStorage = Number($(row).find('td:eq(4)').text().toNumber()) || 0;
-            this.resources = new Resource($(row).find('.wood').text().toNumber(), $(row).find('.stone').text().toNumber(), $(row).find('.iron').text().toNumber());
+            this.resources = new Resource(
+                $(row).find('.wood').text().toNumber(),
+                $(row).find('.stone').text().toNumber(),
+                $(row).find('.iron').text().toNumber()
+            );
         }
 
         setTargetVillage(targetVillage) {
             this.targetVillage = targetVillage;
-            this.resourcesToSend = new Resource(calculateResource(this, 'wood'), calculateResource(this, 'stone'), calculateResource(this, 'iron'));
+            this.resourcesToSend = new Resource(
+                calculateResource(this, 'wood'),
+                calculateResource(this, 'stone'),
+                calculateResource(this, 'iron')
+            );
         }
 
         setCoinTargetVillage(targetVillage) {
@@ -199,8 +218,9 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         }
 
         calculateTargetNewTotalResource(resource, initialResource) {
-            return this.targetVillage ? initialResource + this.targetVillage.resources[resource]
-                + (this.targetVillage.resourcesIncoming[resource]) : 0;
+            return this.targetVillage
+                ? initialResource + this.targetVillage.resources[resource] + (this.targetVillage.resourcesIncoming[resource] || 0)
+                : 0;
         }
 
         movements(resource) {
@@ -209,10 +229,10 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
     }
 
     let settings = {
-        version: 'v1.1',
+        version: 'v1.2',
         margin: 0.8,
         minimumResourceToSend: 5000,
-        maximumDistanceMerchant: 10,
+        maximumDistanceMerchant: 40,
         groupDivider: 10.0,
         ratio: new Resource(33.5, 36.1, 30.1),
         balancingMethod: 'default',
@@ -230,30 +250,36 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         return Object.keys(r).map((y) => r[y]);
     };
     const distance = (origin, target) => Math.sqrt(Math.pow(origin.x - target.x, 2) + Math.pow(origin.y - target.y, 2));
-    const sortByTradingCapacity = (a, b) => a.tradingCapacity * a.resources.total < b.tradingCapacity * b.resources.total ? 1 : -1;
-    const sortByTotalResources = (a, b) => ((3 * a.maxStorage) - (a.resources.total + a.resourcesIncoming.total)) > ((3 * b.maxStorage) - (b.resources.total + b.resourcesIncoming.total)) ? 1 : -1;
+    const sortByTradingCapacity = (a, b) => (b.tradingCapacity * b.resources.total) - (a.tradingCapacity * a.resources.total);
+    const sortByTotalResources = (a, b) => {
+        const freeA = (3 * a.maxStorage) - (a.resources.total + (a.resourcesIncoming?.total || 0));
+        const freeB = (3 * b.maxStorage) - (b.resources.total + (b.resourcesIncoming?.total || 0));
+        return freeB - freeA;
+    };
 
     const calculateResource = (village, resource) => {
-        let resourceToSend = parseInt((village.tradingCapacity) * (settings.ratio[resource] / 100));
+        let resourceToSend = parseInt((village.tradingCapacity) * (settings.ratio[resource] / 100), 10);
         if (settings.balancingMethod === 'default') {
-            resourceToSend = parseInt(village.resources[resource] / village.resources.total * village.tradingCapacity);
+            resourceToSend = village.resources.total > 0
+                ? parseInt((village.resources[resource] / village.resources.total) * village.tradingCapacity, 10)
+                : 0;
         }
         resourceToSend = resourceToSend > village.resources[resource] ? village.resources[resource] : resourceToSend;
         return resourceToSend < settings.minimumResourceToSend ? 0 : resourceToSend;
     };
 
     const calculateCoinResources = (village) => {
-        const maxCoinsByMerchants = Math.floor(village.tradingCapacity / COIN_COST.total);
-        const maxCoinsByResources = Math.floor(Math.min(
+        const coinsByMerchants = village.tradingCapacity / COIN_COST.total;
+        const coinsByResources = Math.min(
             village.resources.wood / COIN_COST.wood,
             village.resources.stone / COIN_COST.stone,
             village.resources.iron / COIN_COST.iron
-        ));
-        const coins = Math.max(0, Math.min(maxCoinsByMerchants, maxCoinsByResources));
+        );
+        const coinUnits = Math.max(0, Math.min(coinsByMerchants, coinsByResources));
 
-        const wood = coins * COIN_COST.wood;
-        const stone = coins * COIN_COST.stone;
-        const iron = coins * COIN_COST.iron;
+        const wood = Math.floor(coinUnits * COIN_COST.wood);
+        const stone = Math.floor(coinUnits * COIN_COST.stone);
+        const iron = Math.floor(coinUnits * COIN_COST.iron);
 
         if ((wood + stone + iron) < settings.minimumResourceToSend) {
             return new Resource(0, 0, 0);
@@ -261,10 +287,134 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         return new Resource(wood, stone, iron);
     };
 
+    const getAvailableTargetCapacity = (targetVillage, resource) => {
+        const capLimit = (targetVillage.maxStorage || 0) * (settings.margin ?? 0.8);
+        const current = (targetVillage.resources[resource] || 0) + (targetVillage.resourcesIncoming?.[resource] || 0);
+        return Math.max(0, Math.floor(capLimit - current));
+    };
+
+    const getVillagesSortedByMintDistance = (villages, mintCoord) => {
+        if (!mintCoord || mintCoord.x === undefined || mintCoord.y === undefined) {
+            return [...villages];
+        }
+
+        return [...villages]
+            .filter((v) => v && v.coordinates)
+            .map((v) => {
+                v.distanceToMint = distance(v.coordinates, mintCoord);
+                return v;
+            })
+            .sort((a, b) => b.distanceToMint - a.distanceToMint);
+    };
+
+    const buildDistanceGroups = (sortedVillages, chunkSize = 10) => {
+        const size = Math.max(1, parseInt(chunkSize, 10) || 10);
+        const groups = [];
+
+        for (let i = 0; i < sortedVillages.length; i += size) {
+            const ringIndex = groups.length;
+            const chunk = sortedVillages.slice(i, i + size).map((village) => {
+                village.distanceGroupIndex = ringIndex;
+                return village;
+            });
+            groups.push(chunk);
+        }
+
+        return groups;
+    };
+
+    const assignRelayTargets = (villages, mintCoord, maxDistance) => {
+        const maxDist = Number.isFinite(Number(maxDistance)) ? Number(maxDistance) : 40;
+        const sortedVillages = getVillagesSortedByMintDistance(villages, mintCoord);
+        const groups = buildDistanceGroups(sortedVillages, settings.groupDivider || 10);
+
+        sortedVillages.forEach((v) => {
+            v.targetVillage = undefined;
+            v.resourcesToSend = new Resource(0, 0, 0);
+        });
+
+        if (groups.length === 0) return [];
+
+        for (let i = 0; i < groups.length - 1; i++) {
+            const sourceGroup = [...groups[i]].sort(sortByTradingCapacity);
+            const candidateTargets = [...groups[i + 1]].sort(sortByTotalResources);
+
+            sourceGroup.forEach((sender) => {
+                if (sender.tradingCapacity <= 0 || sender.resources.total <= 0) return;
+
+                const bestTarget = candidateTargets.find((target) => {
+                    if (target.id === sender.id) return false;
+                    const dist = distance(sender.coordinates, target.coordinates);
+                    if (dist > maxDist) return false;
+                    return getAvailableTargetCapacity(target, 'wood') > 0
+                        || getAvailableTargetCapacity(target, 'stone') > 0
+                        || getAvailableTargetCapacity(target, 'iron') > 0;
+                });
+
+                if (!bestTarget) return;
+
+                sender.targetVillage = bestTarget;
+                const rawSend = new Resource(
+                    calculateResource(sender, 'wood'),
+                    calculateResource(sender, 'stone'),
+                    calculateResource(sender, 'iron')
+                );
+
+                const cappedSend = new Resource(
+                    Math.min(rawSend.wood, getAvailableTargetCapacity(bestTarget, 'wood')),
+                    Math.min(rawSend.stone, getAvailableTargetCapacity(bestTarget, 'stone')),
+                    Math.min(rawSend.iron, getAvailableTargetCapacity(bestTarget, 'iron'))
+                );
+
+                const totalCapped = cappedSend.wood + cappedSend.stone + cappedSend.iron;
+                if (totalCapped < settings.minimumResourceToSend) {
+                    sender.targetVillage = undefined;
+                    sender.resourcesToSend = new Resource(0, 0, 0);
+                    return;
+                }
+
+                sender.resourcesToSend = cappedSend;
+                ['wood', 'stone', 'iron'].forEach((res) => {
+                    bestTarget.resourcesIncoming[res] = (bestTarget.resourcesIncoming[res] || 0) + cappedSend[res];
+                });
+                bestTarget.resourcesIncoming.total =
+                    (bestTarget.resourcesIncoming.wood || 0)
+                    + (bestTarget.resourcesIncoming.stone || 0)
+                    + (bestTarget.resourcesIncoming.iron || 0);
+            });
+        }
+
+        const innerGroup = [...groups[groups.length - 1]].sort(sortByTradingCapacity);
+        const mintVillageObj = villages.find((v) => v.coordinates && mintCoord && v.coordinates.full === mintCoord.full)
+            || (mintCoord ? {
+                id: -1,
+                name: `Mint (${mintCoord.full})`,
+                coordinates: mintCoord,
+                maxStorage: Infinity,
+                resources: new Resource(0, 0, 0),
+                resourcesIncoming: new Resource(0, 0, 0)
+            } : null);
+
+        if (mintVillageObj) {
+            innerGroup.forEach((sender) => {
+                if (mintCoord && sender.coordinates.full === mintCoord.full) return;
+                const distToMint = distance(sender.coordinates, mintCoord);
+                if (distToMint > maxDist) return;
+
+                sender.setCoinTargetVillage(mintVillageObj);
+                if (sender.resourcesToSend.total <= 0) {
+                    sender.targetVillage = undefined;
+                }
+            });
+        }
+
+        return sortedVillages.filter((v) => v.targetVillage && v.resourcesToSend.total > 0);
+    };
+
     const formatTimes = (d, bold = false) => {
         const pad = (num, size) => ('000' + num).slice(size * -1);
 
-        let formattedTime = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + (d.getDate())).slice(-2) + " " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ":" + ("0" + d.getSeconds()).slice(-2) + "." + pad(d.getMilliseconds(), 3);
+        let formattedTime = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + (d.getDate())).slice(-2) + " " + ("0" + (d.getHours())).slice(-2) + ":" + ("0" + (d.getMinutes())).slice(-2) + ":" + ("0" + (d.getSeconds())).slice(-2) + "." + pad(d.getMilliseconds(), 3);
         return bold ? formattedTime.replace(/\d+:\d+:\d+.\d+/, '[b]$&[/b]') : formattedTime;
     };
 
@@ -280,7 +430,10 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
     };
 
     const loadSettings = () => {
-        settings = $.extend(true, settings, JSON.parse(localStorage.getItem('mintingBalancer_settings')));
+        const stored = JSON.parse(localStorage.getItem('mintingBalancer_settings') || '{}');
+        settings = $.extend(true, settings, stored || {});
+        const parsedMin = parseInt(settings.minimumResourceToSend, 10);
+        settings.minimumResourceToSend = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 5000;
         if (settings.mintingVillages[groupToBalance] === undefined) settings.mintingVillages[groupToBalance] = {};
         localStorage.setItem('mintingBalancer_settings', JSON.stringify(settings));
     };
@@ -288,345 +441,101 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
     const saveSettings = () => {
         settings.mintingVillages[groupToBalance] = $('#mintingBalancer_village').val().toCoord(true);
         settings.margin = parseFloat($('#mintingBalancer_margin').val());
-        settings.maximumDistanceMerchant = parseInt($('#mintingBalancer_maximumDistanceMerchant').val());
-        settings.minimumResourceToSend = parseInt($('#mintingBalancer_minimumToSend').val());
-        settings.balancingMethod = $('input[name="mintingBalancer_method"]:checked').data('method');
+        settings.maximumDistanceMerchant = parseInt($('#mintingBalancer_maximumDistanceMerchant').val(), 10);
+        settings.minimumResourceToSend = parseInt($('#mintingBalancer_minimumToSend').val(), 10) || 5000;
+        settings.groupDivider = parseInt($('#mintingBalancer_groupDivider').val(), 10) || 10;
+        settings.balancingMethod = $('input[name="mintingBalancer_method"]:checked').data('method') || 'default';
         settings.balanceResourcesToAveragePerNextGroup = $('#mintingBalancer_balanceToAvgNextGroup').is(':checked');
         localStorage.setItem('mintingBalancer_settings', JSON.stringify(settings));
-
-        Dialog.close();
     };
 
-    const villagesAlreadySent = [];
-    const villagesToBalance = $('#production_table').find('.row_a, .row_b').map((_, row) => {
-        const v = new TribalWarsVillage(row);
-        return (v && v.coordinates) ? v : null;
-    }).get().filter(Boolean);
-    const suggestedVillage = villagesToBalance.map((village) => {
-        return {
-            coordinates: village.coordinates,
-            average: villagesToBalance.reduce((a, b) => a + distance(village.coordinates, b.coordinates) * b.merchants, 0) / villagesToBalance.length
-        };
-    }).sort((a, b) => a.average - b.average)[0]?.coordinates?.full || '';
+    const collectVillages = () => {
+        const rows = $('#production_table .row_a, #production_table .row_b').toArray();
+        return rows.map((row) => new TribalWarsVillage(row)).filter((v) => v && v.coordinates);
+    };
+
+    const renderPlanPreview = (plannedTransfers) => {
+        const rowsHtml = plannedTransfers.map((v) => `
+            <tr>
+                <td><a href="${game_data.link_base_pure}overview&village=${v.id}" target="_blank">${v.name} (${v.coordinates.full})</a></td>
+                <td>Groep ${v.distanceGroupIndex} -> ${v.targetVillage.name} (${v.targetVillage.coordinates.full})</td>
+                <td>${Number(v.distanceToTarget).toFixed(1)}</td>
+                <td>${v.movements('wood')}</td>
+                <td>${v.movements('stone')}</td>
+                <td>${v.movements('iron')}</td>
+            </tr>
+        `).join('');
+
+        Dialog.show('mintingBalancer_plan', `
+            <div style="min-width: 720px; max-height: 520px; overflow-y: auto;">
+                <p><b>Geplande zendingen (${plannedTransfers.length})</b></p>
+                <table class="vis" style="width: 100%;">
+                    <tr>
+                        <th>Van dorp</th>
+                        <th>Naar doel</th>
+                        <th>Afstand</th>
+                        <th>Hout</th>
+                        <th>Leem</th>
+                        <th>Ijzer</th>
+                    </tr>
+                    ${rowsHtml || '<tr><td colspan="6">Geen geldige zendingen gevonden binnen de huidige instellingen.</td></tr>'}
+                </table>
+            </div>
+        `);
+    };
+
+    const buildMainDialog = () => {
+        const safeMin = Number.isFinite(Number(settings.minimumResourceToSend)) ? Number(settings.minimumResourceToSend) : 5000;
+        const safeMaxDist = Number.isFinite(Number(settings.maximumDistanceMerchant)) ? Number(settings.maximumDistanceMerchant) : 40;
+        const safeMargin = Number.isFinite(Number(settings.margin)) ? Number(settings.margin) : 0.8;
+        const safeDivider = Number.isFinite(Number(settings.groupDivider)) ? Number(settings.groupDivider) : 10;
+        const villageCoord = settings.mintingVillages[groupToBalance]?.full || '';
+
+        Dialog.show('mintingBalancer_dialog', `
+            <div style="min-width: 360px;">
+                <p><b>Minting Resource Balancer</b></p>
+                <table class="vis" style="width: 100%;">
+                    <tr>
+                        <td>Minting village:</td>
+                        <td><input id="mintingBalancer_village" type="text" value="${villageCoord}" placeholder="xxx|yyy"></td>
+                    </tr>
+                    <tr>
+                        <td>Storage margin:</td>
+                        <td><input id="mintingBalancer_margin" type="number" value="${safeMargin}" min="0" max="1" step="0.1"></td>
+                    </tr>
+                    <tr>
+                        <td>Max merchant distance:</td>
+                        <td><input id="mintingBalancer_maximumDistanceMerchant" type="number" value="${safeMaxDist}" min="0" max="100" step="1"></td>
+                    </tr>
+                    <tr>
+                        <td>Groepsgrootte (ringen):</td>
+                        <td><input id="mintingBalancer_groupDivider" type="number" value="${safeDivider}" min="1" max="200" step="1"></td>
+                    </tr>
+                    <tr>
+                        <td>Minimum GS verzonden:</td>
+                        <td><input id="mintingBalancer_minimumToSend" type="number" value="${safeMin}" min="0"></td>
+                    </tr>
+                    <tr>
+                        <td>Balance to avg next group:</td>
+                        <td><input id="mintingBalancer_balanceToAvgNextGroup" type="checkbox" ${settings.balanceResourcesToAveragePerNextGroup ? 'checked' : ''}></td>
+                    </tr>
+                </table>
+                <div style="margin-top: 10px;">
+                    <input id="mintingBalancer_generate" type="button" class="btn" value="Generate">
+                </div>
+            </div>
+        `);
+
+        $('#mintingBalancer_minimumToSend').val(safeMin);
+        $('#mintingBalancer_generate').off('click').on('click', () => {
+            saveSettings();
+            const villages = collectVillages();
+            const mintCoord = settings.mintingVillages[groupToBalance];
+            const planned = assignRelayTargets(villages, mintCoord, settings.maximumDistanceMerchant);
+            renderPlanPreview(planned);
+        });
+    };
 
     loadSettings();
-
-    function changeVillage() {
-        $('#mintingBalancer_village').val(suggestedVillage);
-        $('#mintingBalancer_generate').prop('disabled', false);
-    }
-
-    Dialog.show('Minting Balancer',
-        `<div>
-            <h1>Minting Balancer Settings <span style="font-weight:bold; color: darkblue">${settings.version}</span></h1>
-            Minting village:
-            <input id="mintingBalancer_village" type="text" value="${settings.mintingVillages[groupToBalance]?.full ?? ''}">
-            <br>
-            <small>Suggested village: <a style="cursor: pointer" onclick="changeVillage()">${suggestedVillage}</a></small>
-            <br><br>
-            Maximum Storage (%):
-            <input id="mintingBalancer_margin" type="number" value="${settings.margin}" min="0" max="1" step="0.1">
-            <br><br>
-            Maximum Distance Merchant:
-            <input id="mintingBalancer_maximumDistanceMerchant" type="number" value="${settings.maximumDistanceMerchant}" min="0" max="20" step="1">
-            <br><br>
-            Minimal Resource To Send
-            <input id="mintingBalancer_minimumToSend" type="number" value="${settings.minimumResourceToSend}" min="0"><br><br>
-            Balancing method:
-            <input id="mintingBalancer_methodTwDefault" data-method="default" name="mintingBalancer_method" type="radio"> TW Default
-            <input id="mintingBalancer_methodCoin" data-method="coin" name="mintingBalancer_method" type="radio"> Coin
-            <br><br>
-            Balance to average resources of next group
-            <input id="mintingBalancer_balanceToAvgNextGroup" data-method="default" name="mintingBalancer_balanceToAvgNextGroup" type="checkbox">
-            <br><br>
-            <input type="button" class="btn" id="mintingBalancer_generate" value="Generate">
-        </div>`
-    );
-
-    $(`[data-method=${settings.balancingMethod}]`).prop('checked', true);
-    $('#mintingBalancer_balanceToAvgNextGroup').prop('checked', settings.balanceResourcesToAveragePerNextGroup);
-    $('#mintingBalancer_generate').prop('disabled', !settings.mintingVillages[groupToBalance]?.full);
-    $('#mintingBalancer_village').on('keyup', function () {
-        $('#mintingBalancer_generate').prop('disabled', !$(this).val().toCoord());
-    });
-    $('#mintingBalancer_margin').on('keyup', function () {
-        if (parseFloat($(this).val()) > 1.0) $(this).val(1.0);
-    });
-
-    $('#mintingBalancer_generate').click(() => {
-        saveSettings();
-        const targetMintCoord = settings.mintingVillages[groupToBalance]?.full;
-        villagesToBalance.forEach((v) => v.distanceToMintVillage = parseFloat(distance(v.coordinates, settings.mintingVillages[groupToBalance]).toFixed(2)));
-        const mintVillage = villagesToBalance.find((v) => v.coordinates.full === targetMintCoord) || villagesToBalance.slice().sort((a, b) => a.distanceToMintVillage - b.distanceToMintVillage)[0];
-        const groupedVillages = groupBy(
-            villagesToBalance.filter((v) => v.coordinates.full !== mintVillage?.coordinates?.full).sort((a, b) => a.distanceToMintVillage - b.distanceToMintVillage),
-            (village) => Math.floor(village.distanceToMintVillage / settings.groupDivider) / settings.groupDivider
-        ).reverse();
-
-        $.when(getIncomingResources()).done(function (html) {
-            const allIncomingResources = $(html).find('#trades_table').find('.row_a, .row_b').map((_, row) => new IncomingResourceVillage(row)).get();
-
-            groupedVillages.forEach((villages) => {
-                villages.forEach((village) => {
-                    let incomingResources = allIncomingResources.filter((v) => v.id === village.id);
-                    if (incomingResources.length > 0) {
-                        let newResource = new Resource(0, 0, 0);
-                        incomingResources.forEach((r) => {
-                            ['wood', 'stone', 'iron'].forEach((resource) => {
-                                newResource[resource] += r.resources[resource];
-                            });
-                        });
-                        village.resourcesIncoming = new Resource(newResource.wood, newResource.stone, newResource.iron);
-                    }
-                });
-            });
-
-            let usedVillages = [];
-
-            groupedVillages.forEach((villages, index) => {
-                if (index + 1 === groupedVillages.length) {
-                    if (mintVillage) {
-                        villages
-                            .filter((v) => v.tradingCapacity > 0)
-                            .forEach((village) => village.setCoinTargetVillage(mintVillage));
-                    }
-                } else {
-                    const villagesNextGroup = groupedVillages[index + 1];
-                    const totalResourcesNextGroup = calculateTotalResources(villagesNextGroup);
-                    villages
-                        .filter((v) => v.tradingCapacity > 0 && (v.resources.wood > settings.minimumResourceToSend || v.resources.stone > settings.minimumResourceToSend || v.resources.iron > settings.minimumResourceToSend))
-                        .sort(sortByTradingCapacity)
-                        .forEach((village) => {
-                            let targetVillages = villagesNextGroup
-                                .filter((v) => !usedVillages.includes(v.coordinates.full) && distance(village.coordinates, v.coordinates) < settings.maximumDistanceMerchant)
-                                .sort(sortByTotalResources);
-
-                            const targetVillage = targetVillages[0];
-                            if (targetVillage) {
-                                usedVillages.push(targetVillage.coordinates.full);
-                                village.setTargetVillage(targetVillage);
-                                let shouldBalanceAllResourcesToAveragePerGroup = index !== groupedVillages.length - 2;
-                                village.setAverageResourcesTargetGroup(totalResourcesNextGroup, villagesNextGroup.length, shouldBalanceAllResourcesToAveragePerGroup);
-                            }
-                        });
-                }
-            });
-
-            const balanceResources = (targetVillage, village) => {
-                ['wood', 'stone', 'iron'].forEach((resource) => {
-                    const resourceToSend = village.resourcesToSend[resource];
-                    const targetNewTotalResource = village.calculateTargetNewTotalResource(resource, resourceToSend);
-                    const averageResourceGroup = village.averageResourcesNextGroup[resource];
-
-                    let maximumNewTotalResourceAllowed = settings.margin * targetVillage.maxStorage;
-                    if (averageResourceGroup < maximumNewTotalResourceAllowed) {
-                        maximumNewTotalResourceAllowed = averageResourceGroup;
-                    }
-
-                    if (targetNewTotalResource > maximumNewTotalResourceAllowed && resourceToSend !== 0) {
-                        let balancedResource = parseInt(resourceToSend - (targetNewTotalResource - maximumNewTotalResourceAllowed));
-                        if (balancedResource < settings.minimumResourceToSend) balancedResource = 0;
-                        village.resourcesToSend[resource] = balancedResource;
-                    }
-                });
-            };
-
-            groupedVillages.forEach((villages, index) => {
-                villages.forEach((village) => {
-                    const targetVillage = village.targetVillage;
-                    if (targetVillage && index + 1 !== groupedVillages.length) {
-                        balanceResources(targetVillage, village);
-                        if (village.resourcesToSend.wood === 0 && village.resourcesToSend.stone === 0 && village.resourcesToSend.iron === 0) {
-                            village.targetVillage = undefined;
-                            village.averageResourcesNextGroup = new Resource(0, 0, 0);
-                            usedVillages = usedVillages.filter((v) => v !== targetVillage.coordinates.full);
-                        }
-                    }
-                });
-            });
-
-            groupedVillages.forEach((villages, index) => {
-                const totalResources = calculateTotalResources(villages);
-                villages.forEach((village) => {
-                    if (!village.targetVillage && index + 1 !== groupedVillages.length) {
-                        const sameGroupTarget = villages
-                            .filter((v) => {
-                                const dist = distance(village.coordinates, v.coordinates);
-                                const lowerDistanceToMintingVillage = v.distanceToMintVillage < village.distanceToMintVillage;
-                                return dist > 5 && dist < settings.maximumDistanceMerchant && lowerDistanceToMintingVillage && !usedVillages.includes(v.coordinates.full);
-                            })
-                            .sort(sortByTotalResources)[0];
-
-                        if (sameGroupTarget) {
-                            usedVillages.push(sameGroupTarget.coordinates.full);
-                            village.setTargetVillage(sameGroupTarget);
-                            village.setAverageResourcesTargetGroup(totalResources, villages.length, true);
-                            village.sameGroup = true;
-                            balanceResources(sameGroupTarget, village);
-                        }
-                    }
-                });
-            });
-
-            function createHtml() {
-                const linkToMintingVillage = mintVillage
-                    ? `<a data-toggle="tooltip" target="_blank" href="${game_data.link_base_pure}info_village&id=${mintVillage.id}">${mintVillage?.coordinates?.full}</a>`
-                    : `<span>${targetMintCoord || 'geen muntdorp'}</span>`;
-                const lastRun = localStorage.getItem('mintingBalancer_lastRun');
-                const total = groupedVillages.reduce((sum, villages) => {
-                    villages.forEach((v) => sumResources(sum, v));
-                    return sum;
-                }, new Resource(0, 0, 0));
-                const totalVillages = groupedVillages.reduce((sum, arr) => sum += arr.length, 0);
-
-                const tableHtml = `<div id="mintingBalancer_content" style="border: 1px solid #7d510f; margin-bottom: 5px;">
-                <table class="vis mintingBalancerTable" style="width:100%; border-spacing: 2px; border-collapse: separate; background-color: #ebd6ab;">
-                    <thead>
-                        <tr>
-                            <th colspan="12" style="text-align:center; padding: 5px;">
-                                Balance all resources towards minting village ${linkToMintingVillage}. Last run: <span style="color: darkblue">${lastRun ? formatTimes(new Date(lastRun)) : 'never'}</span>.
-                            </th>
-                        </tr>
-                        <tr>
-                            <th colspan="2" style="text-align: center">Groups</th>
-                            <th colspan="2" style="padding: 5px; text-align: center">Total <span class="icon header wood"></span>${Format.number(total.wood)} (Avg. ${Format.number((total.wood / totalVillages).toFixed(0))})</th>
-                            <th colspan="4" style="text-align: center">Total <span class="icon header stone"></span>${Format.number(total.stone)} (Avg. ${Format.number((total.stone / totalVillages).toFixed(0))})</th>
-                            <th colspan="4" style="text-align: center">Total <span class="icon header iron"></span>${Format.number(total.iron)} (Avg. ${Format.number((total.iron / totalVillages).toFixed(0))})</th>
-                        </tr>
-                        ${groupedVillages.map((villages, index) => {
-                            const totalResourceTobeSend = villages.reduce((sum, v) => {
-                                if (v.targetVillage && enoughResources(v.resourcesToSend)) sumResourcesToSend(sum, v);
-                                return sum;
-                            }, new Resource(0, 0, 0));
-                            const isLastGroup = (index + 1) === groupedVillages.length;
-                            return `<tr class="mintingBalancerHeadRow-${index}">
-                                <td colspan="2" style="text-align: center">
-                                    <b>[<span style="color: darkblue">${villages.filter((village) => village.targetVillage && enoughResources(village.resourcesToSend)).length}/${villages.length}</span></b> Villages<b>]</b> Group <b style="cursor: pointer" data-group="${index}" class="mintingBalancer_group">${index}</b> -> <b>${isLastGroup ? `${linkToMintingVillage}` : index + 1}</b>
-                                </td>
-                                <td colspan="2" style="text-align: center"><span class="mintingBalancer-group-${index}-wood-sent">0</span> / <span class="icon header wood"></span>${Format.number(totalResourceTobeSend.wood)}</td>
-                                <td colspan="4" style="text-align: center"><span class="mintingBalancer-group-${index}-stone-sent">0</span> / <span class="icon header stone"></span>${Format.number(totalResourceTobeSend.stone)}</td>
-                                <td colspan="4" style="text-align: center"><span class="mintingBalancer-group-${index}-iron-sent">0</span> / <span class="icon header iron"></span>${Format.number(totalResourceTobeSend.iron)}</td>
-                            </tr>`;
-                        }).join('')}
-                    </thead>
-                    <tbody></tbody>
-                </table>
-                </div>`;
-                $('#contentContainer').before(tableHtml);
-
-                $('.mintingBalancer_group').click(function () {
-                    $('#production_table .quickedit-label').closest('tr').hide();
-
-                    const groupIndex = $(this).data('group');
-                    const productionTh = $('#production_table tr:first th:eq(1)');
-
-                    groupedVillages[groupIndex].forEach((v) => {
-                        $(`#production_table .quickedit-label:contains("${v.coordinates.full}")`).closest('tr').show();
-                        productionTh.html(productionTh.html().replace(/\d+/g, groupedVillages[groupIndex].length));
-                        document.getElementById("production_table").scrollIntoView({ behavior: "smooth" });
-                    });
-                });
-
-                createRows(mintVillage, linkToMintingVillage);
-            }
-
-            function createRows(mintingVillage, linkToMintingVillage) {
-                groupedVillages.forEach((villages, index) => {
-                    const total = calculateTotalResources(villages);
-                    const isLastGroup = (index + 1) === groupedVillages.length;
-
-                    let rowHeader = `
-                    <tr>
-                        <th colspan="12" style="text-align: center" data-group="${index}"><b>[<span style="color: darkblue">${villages.filter((village) => village.targetVillage && enoughResources(village.resourcesToSend)).length}/${villages.length}</span></b> Villages<b>]</b> Group <b>${index}</b> -> ${isLastGroup ? `${linkToMintingVillage}` : index + 1}</th>
-                    </tr>
-                    <tr>
-                        <th colspan="2"></th>
-                        <th colspan="2" style="text-align:center">Total <span class="icon header wood"></span>${Format.number(total.wood)} (Avg. ${Format.number((total.wood / villages.length).toFixed(0))})</th>
-                        <th colspan="4" style="text-align:center">Total <span class="icon header stone"></span>${Format.number(total.stone)} (Avg. ${Format.number((total.stone / villages.length).toFixed(0))})</th>
-                        <th colspan="4" style="text-align:center">Total <span class="icon header iron"></span>${Format.number(total.iron)} (Avg. ${Format.number((total.iron / villages.length).toFixed(0))})</th>
-                    </tr>
-                    <tr>
-                        <th colspan="2" style="text-align:center">Source</th>
-                        <th colspan="2" style="text-align:center">Target</th>
-                        <th colspan="1" style="text-align:center">Distance</th>
-                        <th colspan="1" style="text-align:center">Wood</th>
-                        <th colspan="1" style="text-align:center">Stone</th>
-                        <th colspan="1" style="text-align:center">Iron</th>
-                        <th colspan="5"></th>
-                    </tr>`;
-                    $('#mintingBalancer_content tbody').append(rowHeader);
-
-                    villages
-                        .filter((village) => village.targetVillage && enoughResources(village.resourcesToSend))
-                        .sort((v1, v2) => distance(v1.coordinates, v1.targetVillage.coordinates) - distance(v2.coordinates, v2.targetVillage.coordinates))
-                        .forEach((village, villageIndex) => {
-                            const btnClass = `mintingBalancer_sendBtn-${index}-${villageIndex}`;
-                            let row = `<tr class="row_a mintingBalancer_resourceRow" height="30">
-                                <td colspan="2" style="text-align:center">
-                                    <a target="_blank" href="/game.php?village=${game_data.village.id}&screen=info_village&id=${village.id}">
-                                        ${village.name}
-                                    </a>
-                                </td>
-                                <td colspan="2" style="text-align:center; background-color: ${village.sameGroup ? 'lightgreen' : ''}">
-                                    ${isLastGroup
-                                    ? linkToMintingVillage
-                                    : `<a target="_blank" href="/game.php?village=${game_data.village.id}&screen=info_village&id=${village.targetVillage.id}" data-toggle="tooltip">${village.targetVillage.name}</a>`}
-                                </td>
-                                <td colspan="1" style="text-align:center">${distance(village.coordinates, village.targetVillage.coordinates).toFixed(2)}</td>
-                                <td colspan="1" style="text-align:center"><span class="icon header wood"></span>${Format.number(village.resourcesToSend.wood)}</td>
-                                <td colspan="1" style="text-align:center"><span class="icon header stone"></span>${Format.number(village.resourcesToSend.stone)}</td>
-                                <td colspan="1" style="text-align:center"><span class="icon header iron"></span>${Format.number(village.resourcesToSend.iron)}</td>
-                                <td colspan="5" style="text-align:center"><input type="button" class="btn ${btnClass}" value="Send Resource"></td>
-                            </tr>`;
-                            $('#mintingBalancer_content tbody').append(row);
-
-                            $(`.${btnClass}`).click(function () {
-                                const $btn = $(this);
-                                const $row = $btn.closest('tr');
-                                $btn.prop('disabled', true);
-                                sendResources(village, index, $row);
-                            });
-                        });
-                });
-            }
-
-            function sendResources(village, group, $row) {
-                if (!villagesAlreadySent.includes(village.id)) {
-                    villagesAlreadySent.push(village.id);
-                    localStorage.setItem('mintingBalancer_lastRun', new Date().toISOString());
-
-                    twLib.post({
-                        url: `/game.php?village=${village.id}&screen=market&ajaxaction=map_send`,
-                        data: {
-                            target_id: village.targetVillage.id,
-                            wood: village.resourcesToSend.wood,
-                            stone: village.resourcesToSend.stone,
-                            iron: village.resourcesToSend.iron,
-                            h: game_data.csrf
-                        },
-                        dataType: "json",
-                        headers: { 'TribalWars-Ajax': 1 },
-                        success: (result) => {
-                            if ($row) $row.remove();
-                            if (result.response) {
-                                $(`.mintingBalancer-group-${group}-wood-sent`).html(Format.number(parseInt($(`.mintingBalancer-group-${group}-wood-sent`).text().replace(/\D/g, '') || 0) + village.resourcesToSend.wood));
-                                $(`.mintingBalancer-group-${group}-stone-sent`).html(Format.number(parseInt($(`.mintingBalancer-group-${group}-stone-sent`).text().replace(/\D/g, '') || 0) + village.resourcesToSend.stone));
-                                $(`.mintingBalancer-group-${group}-iron-sent`).html(Format.number(parseInt($(`.mintingBalancer-group-${group}-iron-sent`).text().replace(/\D/g, '') || 0) + village.resourcesToSend.iron));
-                                UI.SuccessMessage(result.response.message);
-                            }
-                            if (result.error) {
-                                console.log('error for', village);
-                                UI.ErrorMessage(result.error.join(','));
-                            }
-                            $('.mintingBalancer_resourceRow:first input').focus();
-                        }
-                    });
-                }
-            }
-
-            $('#mintingBalancer_content').remove();
-            createHtml();
-            $('.mintingBalancer_resourceRow:first input').focus();
-        });
-    });
+    buildMainDialog();
 }
