@@ -7,7 +7,7 @@ String.prototype.toCoord = function (objectified) {
     if (!c) return null;
     if (objectified) {
         const [x, y] = c.split('|');
-        return { x: x, y: y, full: c };
+        return { x: Number(x), y: Number(y), full: c };
     }
     return c;
 };
@@ -411,39 +411,27 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         return sortedVillages.filter((v) => v.targetVillage && v.resourcesToSend.total > 0);
     };
 
-    const formatTimes = (d, bold = false) => {
-        const pad = (num, size) => ('000' + num).slice(size * -1);
-
-        let formattedTime = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + (d.getDate())).slice(-2) + " " + ("0" + (d.getHours())).slice(-2) + ":" + ("0" + (d.getMinutes())).slice(-2) + ":" + ("0" + (d.getSeconds())).slice(-2) + "." + pad(d.getMilliseconds(), 3);
-        return bold ? formattedTime.replace(/\d+:\d+:\d+.\d+/, '[b]$&[/b]') : formattedTime;
-    };
-
-    const enoughResources = (resources) => resources.wood > 0 || resources.stone > 0 || resources.iron > 0;
-    const getIncomingResources = () => twLib.get({ url: `${game_data.link_base_pure}overview_villages&mode=trader&type=inc&group=${groupToBalance}&page=-1` });
-    const sumResources = (sum, arr) => ['wood', 'stone', 'iron'].forEach((r) => sum[r] += arr.resources[r]);
-    const sumResourcesToSend = (sum, arr) => ['wood', 'stone', 'iron'].forEach((r) => sum[r] += arr.resourcesToSend[r]);
-    const calculateTotalResources = (villages) => {
-        return villages.reduce((sum, arr) => {
-            sumResources(sum, arr);
-            return sum;
-        }, new Resource(0, 0, 0));
-    };
-
     const loadSettings = () => {
         const stored = JSON.parse(localStorage.getItem('mintingBalancer_settings') || '{}');
         settings = $.extend(true, settings, stored || {});
         const parsedMin = parseInt(settings.minimumResourceToSend, 10);
         settings.minimumResourceToSend = Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : 5000;
+        if (!settings.mintingVillages || typeof settings.mintingVillages !== 'object') settings.mintingVillages = {};
         if (settings.mintingVillages[groupToBalance] === undefined) settings.mintingVillages[groupToBalance] = {};
         localStorage.setItem('mintingBalancer_settings', JSON.stringify(settings));
     };
 
     const saveSettings = () => {
-        settings.mintingVillages[groupToBalance] = $('#mintingBalancer_village').val().toCoord(true);
+        const parsedCoord = ($('#mintingBalancer_village').val() || '').toCoord(true);
+        settings.mintingVillages[groupToBalance] = parsedCoord || {};
         settings.margin = parseFloat($('#mintingBalancer_margin').val());
+        if (!Number.isFinite(settings.margin)) settings.margin = 0.8;
         settings.maximumDistanceMerchant = parseInt($('#mintingBalancer_maximumDistanceMerchant').val(), 10);
-        settings.minimumResourceToSend = parseInt($('#mintingBalancer_minimumToSend').val(), 10) || 5000;
-        settings.groupDivider = parseInt($('#mintingBalancer_groupDivider').val(), 10) || 10;
+        if (!Number.isFinite(settings.maximumDistanceMerchant)) settings.maximumDistanceMerchant = 40;
+        settings.minimumResourceToSend = parseInt($('#mintingBalancer_minimumToSend').val(), 10);
+        if (!Number.isFinite(settings.minimumResourceToSend)) settings.minimumResourceToSend = 5000;
+        settings.groupDivider = parseInt($('#mintingBalancer_groupDivider').val(), 10);
+        if (!Number.isFinite(settings.groupDivider)) settings.groupDivider = 10;
         settings.balancingMethod = $('input[name="mintingBalancer_method"]:checked').data('method') || 'default';
         settings.balanceResourcesToAveragePerNextGroup = $('#mintingBalancer_balanceToAvgNextGroup').is(':checked');
         localStorage.setItem('mintingBalancer_settings', JSON.stringify(settings));
@@ -454,34 +442,91 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         return rows.map((row) => new TribalWarsVillage(row)).filter((v) => v && v.coordinates);
     };
 
-    const renderPlanPreview = (plannedTransfers) => {
-        const rowsHtml = plannedTransfers.map((v) => `
+    const sendResources = (sender, buttonEl) => {
+        if (!sender || !sender.targetVillage || sender.resourcesToSend.total <= 0) return;
+
+        const $btn = $(buttonEl);
+        $btn.prop('disabled', true).val('Sending...');
+
+        const url = `${game_data.link_base_pure}market&ajaxaction=map_send&village=${sender.id}&h=${game_data.csrf}`;
+        twLib.post({
+            url: url,
+            data: {
+                target_id: sender.targetVillage.id || '',
+                x: sender.targetVillage.coordinates.x,
+                y: sender.targetVillage.coordinates.y,
+                wood: sender.resourcesToSend.wood,
+                stone: sender.resourcesToSend.stone,
+                iron: sender.resourcesToSend.iron
+            }
+        }).done((res) => {
+            const responseData = typeof res === 'string' ? JSON.parse(res) : res;
+            if (responseData && responseData.error) {
+                UI.ErrorMessage(responseData.error);
+                $btn.prop('disabled', false).val('Send');
+            } else {
+                UI.SuccessMessage(`${sender.name} -> ${sender.targetVillage.name} verzonden.`);
+                $btn.val('Sent');
+            }
+        }).fail(() => {
+            UI.ErrorMessage(`Verzenden vanuit ${sender.name} mislukt.`);
+            $btn.prop('disabled', false).val('Send');
+        });
+    };
+
+    const renderTransfersDialog = (plannedTransfers) => {
+        window.__mintingPlannedTransfers = plannedTransfers;
+
+        const rowsHtml = plannedTransfers.map((v, idx) => `
             <tr>
                 <td><a href="${game_data.link_base_pure}overview&village=${v.id}" target="_blank">${v.name} (${v.coordinates.full})</a></td>
-                <td>Groep ${v.distanceGroupIndex} -> ${v.targetVillage.name} (${v.targetVillage.coordinates.full})</td>
+                <td>G${v.distanceGroupIndex} -> ${v.targetVillage.name} (${v.targetVillage.coordinates.full})</td>
                 <td>${Number(v.distanceToTarget).toFixed(1)}</td>
                 <td>${v.movements('wood')}</td>
                 <td>${v.movements('stone')}</td>
                 <td>${v.movements('iron')}</td>
+                <td><input type="button" class="btn mintingBalancer_send_row" data-index="${idx}" value="Send"></td>
             </tr>
         `).join('');
 
         Dialog.show('mintingBalancer_plan', `
-            <div style="min-width: 720px; max-height: 520px; overflow-y: auto;">
-                <p><b>Geplande zendingen (${plannedTransfers.length})</b></p>
+            <div style="min-width: 760px; max-height: 540px; overflow-y: auto;">
+                <h3>Minting Resource Balancer - Transfers (${plannedTransfers.length})</h3>
                 <table class="vis" style="width: 100%;">
                     <tr>
-                        <th>Van dorp</th>
-                        <th>Naar doel</th>
-                        <th>Afstand</th>
-                        <th>Hout</th>
-                        <th>Leem</th>
-                        <th>Ijzer</th>
+                        <th>Source</th>
+                        <th>Target</th>
+                        <th>Dist</th>
+                        <th>Wood</th>
+                        <th>Stone</th>
+                        <th>Iron</th>
+                        <th>Action</th>
                     </tr>
-                    ${rowsHtml || '<tr><td colspan="6">Geen geldige zendingen gevonden binnen de huidige instellingen.</td></tr>'}
+                    ${rowsHtml || '<tr><td colspan="7">No valid transfers found for current settings.</td></tr>'}
                 </table>
+                <div style="margin-top: 10px; display: flex; justify-content: space-between;">
+                    <input type="button" id="mintingBalancer_back" class="btn" value="Back to settings">
+                    <input type="button" id="mintingBalancer_send_all" class="btn" value="Send all">
+                </div>
             </div>
         `);
+
+        $('.mintingBalancer_send_row').off('click').on('click', function () {
+            const idx = Number($(this).data('index'));
+            const sender = window.__mintingPlannedTransfers[idx];
+            sendResources(sender, this);
+        });
+
+        $('#mintingBalancer_send_all').off('click').on('click', function () {
+            $(this).prop('disabled', true).val('Sending all...');
+            $('.mintingBalancer_send_row:not(:disabled)').each(function () {
+                $(this).trigger('click');
+            });
+        });
+
+        $('#mintingBalancer_back').off('click').on('click', function () {
+            buildMainDialog();
+        });
     };
 
     const buildMainDialog = () => {
@@ -490,14 +535,22 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
         const safeMargin = Number.isFinite(Number(settings.margin)) ? Number(settings.margin) : 0.8;
         const safeDivider = Number.isFinite(Number(settings.groupDivider)) ? Number(settings.groupDivider) : 10;
         const villageCoord = settings.mintingVillages[groupToBalance]?.full || '';
+        const isDefault = settings.balancingMethod !== 'coin';
 
         Dialog.show('mintingBalancer_dialog', `
-            <div style="min-width: 360px;">
-                <p><b>Minting Resource Balancer</b></p>
+            <div style="min-width: 400px;">
+                <h3>Minting Resource Balancer</h3>
                 <table class="vis" style="width: 100%;">
                     <tr>
                         <td>Minting village:</td>
                         <td><input id="mintingBalancer_village" type="text" value="${villageCoord}" placeholder="xxx|yyy"></td>
+                    </tr>
+                    <tr>
+                        <td>Balancing method:</td>
+                        <td>
+                            <label><input type="radio" name="mintingBalancer_method" data-method="default" ${isDefault ? 'checked' : ''}> Default</label>
+                            <label style="margin-left: 10px;"><input type="radio" name="mintingBalancer_method" data-method="coin" ${!isDefault ? 'checked' : ''}> Coin</label>
+                        </td>
                     </tr>
                     <tr>
                         <td>Storage margin:</td>
@@ -505,15 +558,15 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
                     </tr>
                     <tr>
                         <td>Max merchant distance:</td>
-                        <td><input id="mintingBalancer_maximumDistanceMerchant" type="number" value="${safeMaxDist}" min="0" max="100" step="1"></td>
+                        <td><input id="mintingBalancer_maximumDistanceMerchant" type="number" value="${safeMaxDist}" min="0" max="200" step="1"></td>
                     </tr>
                     <tr>
-                        <td>Groepsgrootte (ringen):</td>
+                        <td>Group divider:</td>
                         <td><input id="mintingBalancer_groupDivider" type="number" value="${safeDivider}" min="1" max="200" step="1"></td>
                     </tr>
                     <tr>
-                        <td>Minimum GS verzonden:</td>
-                        <td><input id="mintingBalancer_minimumToSend" type="number" value="${safeMin}" min="0"></td>
+                        <td>Minimum resources to send:</td>
+                        <td><input id="mintingBalancer_minimumToSend" type="number" value="${safeMin}" min="0" step="500"></td>
                     </tr>
                     <tr>
                         <td>Balance to avg next group:</td>
@@ -521,18 +574,25 @@ if (window.location.href.indexOf(`&screen=overview_villages&mode=prod&page=-1&gr
                     </tr>
                 </table>
                 <div style="margin-top: 10px;">
-                    <input id="mintingBalancer_generate" type="button" class="btn" value="Generate">
+                    <input id="mintingBalancer_save" type="button" class="btn" value="Save settings">
+                    <input id="mintingBalancer_generate" type="button" class="btn" value="Generate" style="margin-left: 6px;">
                 </div>
             </div>
         `);
 
         $('#mintingBalancer_minimumToSend').val(safeMin);
+
+        $('#mintingBalancer_save').off('click').on('click', () => {
+            saveSettings();
+            UI.SuccessMessage('Instellingen opgeslagen.');
+        });
+
         $('#mintingBalancer_generate').off('click').on('click', () => {
             saveSettings();
             const villages = collectVillages();
             const mintCoord = settings.mintingVillages[groupToBalance];
             const planned = assignRelayTargets(villages, mintCoord, settings.maximumDistanceMerchant);
-            renderPlanPreview(planned);
+            renderTransfersDialog(planned);
         });
     };
 
